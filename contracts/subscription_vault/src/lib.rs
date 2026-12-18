@@ -71,6 +71,8 @@ mod types;
 mod validation;
 #[cfg(test)]
 mod test_auto_pause;
+#[cfg(test)]
+mod test_usage_enabled;
 
 pub use admin::CONFIG_COOLDOWN_SECS;
 pub use validation::MAX_SUBSCRIPTION_AMOUNT;
