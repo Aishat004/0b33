@@ -28,6 +28,7 @@
 //! | `create_subscription_with_token` | [`crate::subscription::do_create_subscription_with_token`] |
 //! | `create_subscription_with_split` | [`crate::subscription::do_create_subscription`] + split setup |
 //! | `update_split_payees` | inline in `lib.rs` |
+//! | `update_subscription_interval` | [`crate::subscription::do_update_subscription_interval`] |
 //! | `get_split_payees` | [`crate::subscription::get_split_payees`] |
 //! | `deposit_funds` | [`crate::subscription::do_deposit_funds`] |
 //! | `deposit_funds_on_behalf` | [`crate::subscription::do_deposit_funds_on_behalf`] |
@@ -177,7 +178,8 @@ pub use crate::subscription::{
     do_set_global_cap_default, do_set_merchant_cap_default, do_set_merchant_max_subs,
     do_set_plan_max_active_subs, do_set_subscriber_active_cap, do_set_subscriber_credit_limit,
     do_set_subscription_expiration_ledger, do_unschedule_cancel, do_update_plan_template,
-    do_update_subscription_cap, do_veto_transfer, do_withdraw_subscriber_funds,
+    do_update_subscription_cap, do_update_subscription_interval, do_veto_transfer,
+    do_withdraw_subscriber_funds,
     get_global_cap_default, get_merchant_cap_default, get_plan_template,
     get_split_payees, get_subscriber_active_cap, get_subscriber_active_count,
     get_subscriber_credit_limit, get_subscriber_exposure, write_split_payees,
