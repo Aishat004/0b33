@@ -65,6 +65,28 @@ fn create_subscriptions(
     ids
 }
 
+#[test]
+fn get_merchant_subscription_ids_returns_all_indexed_ids() {
+    let (env, client, merchant) = setup();
+    let expected = create_subscriptions(&env, &client, &merchant, 3);
+
+    assert_eq!(client.get_merchant_subscription_ids(&merchant), expected);
+
+    let other_merchant = Address::generate(&env);
+    create_subscriptions(&env, &client, &other_merchant, 1);
+    assert_eq!(
+        client.get_merchant_subscription_ids(&merchant),
+        expected,
+        "merchant id lists must not include another merchant's subscriptions"
+    );
+    assert_eq!(
+        client
+            .get_merchant_subscription_ids(&Address::generate(&env))
+            .len(),
+        0
+    );
+}
+
 /// Collects the distinct amounts of a page, which encode creation order.
 fn amounts(env: &Env, page: &Vec<Subscription>) -> Vec<i128> {
     let mut out: Vec<i128> = Vec::new(env);

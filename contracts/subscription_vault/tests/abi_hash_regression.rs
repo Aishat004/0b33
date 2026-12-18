@@ -244,6 +244,7 @@ mod abi_hash_regression {
             "clear_merchant_vacation",
             "register_sub_account",
             "withdraw_sub_account_funds",
+            "get_merchant_subscription_ids",
             "register_plan",
             "deprecate_plan",
         ];
