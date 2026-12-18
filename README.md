@@ -45,7 +45,9 @@ A single Soroban contract that implements a **prepaid subscription vault** for r
 | `pause_subscription` | `pause_subscription(env: Env, subscription_id: u32, authorizer: Address)` | subscriber or merchant | [lifecycle](docs/subscription_lifecycle.md) |
 | `resume_subscription` | `resume_subscription(env: Env, subscription_id: u32, authorizer: Address)` | subscriber or merchant | [lifecycle](docs/subscription_lifecycle.md) |
 | `withdraw_merchant_funds` | `withdraw_merchant_funds(env: Env, merchant: Address, amount: i128)` | merchant | [lifecycle](docs/subscription_lifecycle.md) |
+| `withdraw_merchant_funds_for_token` | `withdraw_merchant_funds_for_token(env: Env, merchant: Address, token: Address, amount: i128)` | merchant | — |
 | `get_subscription` | `get_subscription(env: Env, subscription_id: u32) -> Subscription` | — | — |
+| `get_min_topup` | `get_min_topup(env: Env) -> i128` | — | — |
 
 **Types:**
 
