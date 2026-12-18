@@ -449,6 +449,12 @@ pub enum DataKey {
     /// Global requirement that merchants have active KYC before receiving charges.
     /// Discriminant 90.
     KycRequired,
+    /// Timestamp when a subscription entered its current pause window.
+    /// Persistent-tier key, appended to preserve existing discriminants.
+    PauseStart(u32),
+    /// Accumulated paused seconds for the current billing period.
+    /// Persistent-tier key, appended to preserve existing discriminants.
+    PausedDuration(u32),
 }
 
 impl DataKey {
@@ -546,6 +552,8 @@ impl DataKey {
             DataKey::IdempotencyTtlSecs => 88,
             DataKey::MerchantCreditLimits(_) => 89,
             DataKey::KycRequired => 90,
+            DataKey::PauseStart(_) => 91,
+            DataKey::PausedDuration(_) => 92,
         }
     }
 

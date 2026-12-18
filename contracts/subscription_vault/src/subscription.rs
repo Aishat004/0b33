@@ -1717,6 +1717,10 @@ fn apply_pause(
     transition_to(&mut sub.status, SubscriptionStatus::Paused)?;
 
     write_subscription(env, subscription_id, &sub);
+    env.storage()
+        .persistent()
+        .set(&DataKey::PauseStart(subscription_id), &env.ledger().timestamp());
+    extend_subscription_ttl(env, &DataKey::PauseStart(subscription_id));
     // Only `Active -> Paused` is a valid transition here (see state_machine),
     // so this always corresponds to a subscription actually leaving `Active`.
     decrement_subscriber_active_count(env, &sub.subscriber);
@@ -1733,6 +1737,36 @@ fn apply_pause(
         },
     );
 
+    Ok(())
+}
+
+fn finish_pause_window(env: &Env, subscription_id: u32, now: u64) -> Result<(), Error> {
+    let pause_start = env
+        .storage()
+        .persistent()
+        .get::<_, u64>(&DataKey::PauseStart(subscription_id));
+    let Some(pause_start) = pause_start else {
+        return Ok(());
+    };
+    extend_subscription_ttl(env, &DataKey::PauseStart(subscription_id));
+
+    let paused_seconds = now.saturating_sub(pause_start);
+    let previous = env
+        .storage()
+        .persistent()
+        .get::<_, u64>(&DataKey::PausedDuration(subscription_id))
+        .unwrap_or(0);
+    let accumulated = previous
+        .checked_add(paused_seconds)
+        .ok_or(Error::Overflow)?;
+
+    env.storage()
+        .persistent()
+        .remove(&DataKey::PauseStart(subscription_id));
+    env.storage()
+        .persistent()
+        .set(&DataKey::PausedDuration(subscription_id), &accumulated);
+    extend_subscription_ttl(env, &DataKey::PausedDuration(subscription_id));
     Ok(())
 }
 
@@ -1799,6 +1833,9 @@ pub fn do_resume_subscription(
     let previous_status = sub.status;
     transition_to(&mut sub.status, SubscriptionStatus::Active)?;
 
+    if previous_status == SubscriptionStatus::Paused {
+        finish_pause_window(env, subscription_id, env.ledger().timestamp())?;
+    }
     write_subscription(env, subscription_id, &sub);
     // Only re-increment when resuming from `Paused`: that's the only source
     // state this contract ever decremented the counter for. Resuming from
@@ -1907,6 +1944,7 @@ pub(crate) fn resume_after_blocklist_removal(
 
     let previous_status = sub.status;
     transition_to(&mut sub.status, SubscriptionStatus::Active)?;
+    finish_pause_window(env, subscription_id, env.ledger().timestamp())?;
     write_subscription(env, subscription_id, &sub);
     increment_subscriber_active_count(env, &sub.subscriber);
 

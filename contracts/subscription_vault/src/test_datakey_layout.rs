@@ -113,6 +113,8 @@ fn test_datakey_discriminants_snapshot() {
         (87, DataKey::DisputeWindowSecs),
         (88, DataKey::IdempotencyTtlSecs),
         (89, DataKey::MerchantCreditLimits(addr)),
+        (91, DataKey::PauseStart(0)),
+        (92, DataKey::PausedDuration(0)),
     ];
 
     for (expected, key) in cases {
@@ -224,6 +226,8 @@ fn test_datakey_serialized_discriminants_snapshot() {
         (87, DataKey::DisputeWindowSecs),
         (88, DataKey::IdempotencyTtlSecs),
         (89, DataKey::MerchantCreditLimits(addr2)),
+        (91, DataKey::PauseStart(0)),
+        (92, DataKey::PausedDuration(0)),
     ];
 
     for (expected, key) in cases {
@@ -335,6 +339,8 @@ fn test_datakey_no_duplicate_discriminants() {
         DataKey::DisputeWindowSecs,
         DataKey::IdempotencyTtlSecs,
         DataKey::MerchantCreditLimits(addr),
+        DataKey::PauseStart(0),
+        DataKey::PausedDuration(0),
     ];
 
     let mut seen = std::collections::HashSet::new();
