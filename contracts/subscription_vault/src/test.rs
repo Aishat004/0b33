@@ -1247,6 +1247,7 @@ fn test_invalid_insufficient_balance_to_paused() {
 fn test_subscription_struct_status_field() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -1275,6 +1276,7 @@ fn test_subscription_struct_with_lifetime_cap() {
     let env = Env::default();
     let cap = 120_000_000i128; // 120 USDC
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3109,6 +3111,7 @@ fn test_next_charge_info() {
 fn test_compute_next_charge_info_active() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3136,6 +3139,7 @@ fn test_compute_next_charge_info_active() {
 fn test_compute_next_charge_info_paused() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3163,6 +3167,7 @@ fn test_compute_next_charge_info_paused() {
 fn test_compute_next_charge_info_cancelled() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3189,6 +3194,7 @@ fn test_compute_next_charge_info_cancelled() {
 fn test_compute_next_charge_info_insufficient_balance() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3324,6 +3330,7 @@ fn test_estimate_topup_overflow_protection() {
 fn test_compute_next_charge_info_overflow_protection() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -9673,6 +9680,7 @@ mod storage_layout {
         let token = Address::generate(&env);
 
         let original = Subscription {
+            schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
             subscriber: subscriber.clone(),
             merchant: merchant.clone(),
             token: token.clone(),
@@ -9698,6 +9706,10 @@ mod storage_layout {
                 .expect("subscription must be present");
 
             assert_eq!(loaded.amount, 10_000_000);
+            assert_eq!(
+                loaded.schema_version,
+                crate::types::SUBSCRIPTION_SCHEMA_VERSION
+            );
             assert_eq!(loaded.interval_seconds, INTERVAL);
             assert_eq!(loaded.last_payment_timestamp, T0);
             assert_eq!(loaded.status, SubscriptionStatus::Active);
@@ -9779,6 +9791,7 @@ mod storage_layout {
 
         // Simulate a "legacy" record written with no cap fields.
         let legacy = Subscription {
+            schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
             subscriber: subscriber.clone(),
             merchant: merchant.clone(),
             token: token.clone(),

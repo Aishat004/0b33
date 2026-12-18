@@ -84,6 +84,7 @@ fn subscription_for(
     };
 
     Subscription {
+        schema_version: subscription_vault::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: subscriber.clone(),
         merchant: merchant.clone(),
         token: token.clone(),

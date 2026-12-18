@@ -715,6 +715,7 @@ pub fn do_create_subscription_with_token(
     enforce_credit_limit_for_delta(env, &subscriber, &token, amount)?;
 
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: subscriber.clone(),
         merchant: merchant.clone(),
         token: token.clone(),
@@ -3697,6 +3698,7 @@ pub fn do_create_subscription_from_plan(
     let now = env.ledger().timestamp();
     let trial_delay = plan.effective_trial_period_seconds();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: subscriber.clone(),
         merchant: plan.merchant.clone(),
         token: plan.token.clone(),
