@@ -4644,7 +4644,7 @@ fn test_withdraw_merchant_funds_partial_then_full_succeeds() {
 }
 
 #[test]
-fn test_withdraw_merchant_token_funds_only_debits_requested_bucket_and_emits_event() {
+fn test_withdraw_merchant_funds_for_token_only_debits_requested_bucket_and_emits_event() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(SubscriptionVault, ());
@@ -4667,15 +4667,7 @@ fn test_withdraw_merchant_token_funds_only_debits_requested_bucket_and_emits_eve
     soroban_sdk::token::StellarAssetClient::new(&env, &token_a).mint(&contract_id, &5_000_000i128);
     soroban_sdk::token::StellarAssetClient::new(&env, &token_b).mint(&contract_id, &7_000_000i128);
 
-    env.as_contract(&contract_id, || {
-        crate::merchant::withdraw_merchant_funds_for_token(
-            &env,
-            merchant.clone(),
-            token_b.clone(),
-            2_000_000i128,
-        )
-    })
-    .unwrap();
+    client.withdraw_merchant_funds_for_token(&merchant, &token_b, &2_000_000i128);
 
     assert_eq!(
         client.get_merchant_balance_by_token(&merchant, &token_a),

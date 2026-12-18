@@ -24,6 +24,7 @@
 //! | Entrypoint | Delegate |
 //! |---|---|
 //! | `withdraw_merchant_funds` | [`crate::merchant::withdraw_merchant_funds`] |
+//! | `withdraw_merchant_funds_for_token` | [`crate::merchant::withdraw_merchant_funds_for_token`] |
 //! | `withdraw_merchant_token_funds` | [`crate::merchant::withdraw_merchant_funds_for_token`] |
 //! | `get_merchant_balance` | [`crate::merchant::get_merchant_balance`] |
 //! | `get_merchant_balance_by_token` | [`crate::merchant::get_merchant_balance_by_token`] |

@@ -2895,7 +2895,22 @@ impl SubscriptionVault {
         Ok(())
     }
 
+    /// Withdraw merchant funds from a specific token balance.
+    pub fn withdraw_merchant_funds_for_token(
+        env: Env,
+        merchant: Address,
+        token: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        require_not_emergency_stop(&env)?;
+        let _guard =
+            crate::reentrancy::ReentrancyGuard::lock(&env, "withdraw_merchant_funds_for_token")?;
+        merchant::withdraw_merchant_funds_for_token(&env, merchant, token, amount)
+    }
+
     /// Token-specific merchant withdrawal.
+    ///
+    /// Retained as an alias for compatibility with existing clients.
     pub fn withdraw_merchant_token_funds(
         env: Env,
         merchant: Address,
