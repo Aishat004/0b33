@@ -114,6 +114,7 @@
 //! | `get_subscriptions_by_merchant` | [`crate::queries::get_subscriptions_by_merchant`] |
 //! | `list_subscriptions_by_merchant` | [`crate::queries::get_subscriptions_by_merchant_paginated`] |
 //! | `get_merchant_subscription_count` | [`crate::queries::get_merchant_subscription_count`] |
+//! | `get_merchant_subscription_ids` | [`crate::queries::get_merchant_subscription_ids`] |
 //! | `get_merchant_max_subs` | [`crate::queries::get_merchant_max_subs`] |
 //! | `set_merchant_max_subs` | [`crate::subscription::do_set_merchant_max_subs`] |
 
@@ -137,8 +138,9 @@ pub use crate::merchant::{
 pub use crate::queries::{
     generate_reconciliation_proof, generate_reconciliation_proof_paginated,
     get_contract_reconciliation_summary, get_contract_reconciliation_summary_paginated,
-    get_merchant_max_subs, get_merchant_subscription_count, get_subscriptions_by_merchant,
-    get_subscriptions_by_merchant_paginated, get_token_reconciliation,
+    get_merchant_max_subs, get_merchant_subscription_count, get_merchant_subscription_ids,
+    get_subscriptions_by_merchant, get_subscriptions_by_merchant_paginated,
+    get_token_reconciliation,
     get_token_reconciliation_paginated, query_prepaid_balances_paginated,
 };
 pub use crate::subscription::do_set_merchant_max_subs;

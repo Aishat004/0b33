@@ -3362,6 +3362,11 @@ impl SubscriptionVault {
         queries::get_merchant_subscription_count(&env, merchant)
     }
 
+    /// Return all subscription ids indexed for a merchant, in insertion order.
+    pub fn get_merchant_subscription_ids(env: Env, merchant: Address) -> Vec<u32> {
+        queries::get_merchant_subscription_ids(&env, merchant)
+    }
+
     /// List subscriptions by subscriber.
     pub fn list_subscriptions_by_subscriber(
         env: Env,

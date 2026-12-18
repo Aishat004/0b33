@@ -6,6 +6,29 @@ Query subscriptions associated with a merchant address on the `subscription_vaul
 
 ## Functions
 
+### `get_merchant_subscription_ids`
+
+Returns all subscription IDs currently indexed for a merchant, in insertion
+order. Use this when a dashboard needs IDs without loading full subscription
+records. The existing `get_subscriptions_by_merchant` endpoint remains the
+paginated query for loading subscription records.
+
+```rust
+pub fn get_merchant_subscription_ids(env: Env, merchant: Address) -> Vec<u32>
+```
+
+Returns an empty vector when the merchant has no indexed subscriptions.
+Subscriptions removed from that index (for example, after cancellation) are
+not included.
+
+```bash
+soroban contract invoke \
+  --id <CONTRACT_ID> \
+  --source <IDENTITY> \
+  -- get_merchant_subscription_ids \
+  --merchant <MERCHANT_ADDRESS>
+```
+
 ### `get_subscriptions_by_merchant`
 
 Returns a paginated list of subscriptions for a given merchant.

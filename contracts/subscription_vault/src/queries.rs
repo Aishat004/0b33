@@ -324,6 +324,11 @@ pub fn get_merchant_subscription_count(env: &Env, merchant: Address) -> u32 {
     ids.len()
 }
 
+/// Returns all subscription ids indexed for a merchant, in insertion order.
+pub fn get_merchant_subscription_ids(env: &Env, merchant: Address) -> Vec<u32> {
+    crate::merchant::get_merchant_subscription_ids(env, &merchant)
+}
+
 /// Returns subscriptions for a merchant with cursor-based pagination.
 ///
 /// # Arguments
