@@ -39,6 +39,98 @@ mod tests {
     }
 
     #[test]
+    fn paused_seconds_are_excluded_from_fee_calculation() {
+        use crate::charge_core::calculate_fee_for_active_seconds;
+
+        let charge = 999i128;
+        let fee_bps = 500u32;
+        let interval = 3_600u64;
+        let paused = 900u64;
+        let elapsed = 3_601u64;
+        let active = elapsed.saturating_sub(paused).min(interval);
+        let base_fee = (charge * fee_bps as i128 / 10_000i128).max(1);
+
+        let fee = calculate_fee_for_active_seconds(base_fee, interval, active).unwrap();
+
+        assert_eq!(active, 2_701);
+        assert_eq!(fee, 36);
+
+        assert_eq!(
+            calculate_fee_for_active_seconds(base_fee, interval, 0).unwrap(),
+            0
+        );
+    }
+
+    #[test]
+    fn integration_paused_interval_is_excluded_from_protocol_fee() {
+        use soroban_sdk::testutils::{Address as _, Ledger as _};
+        use soroban_sdk::{token::StellarAssetClient as TokenAdminClient, Address, Env};
+        use crate::SubscriptionVault;
+        use crate::SubscriptionVaultClient;
+
+        let env = Env::default();
+        env.mock_all_auths();
+
+        let admin = Address::generate(&env);
+        let token = env
+            .register_stellar_asset_contract_v2(admin.clone())
+            .address();
+        let token_admin = TokenAdminClient::new(&env, &token);
+        let contract_id = env.register(SubscriptionVault, ());
+        let client = SubscriptionVaultClient::new(&env, &contract_id);
+
+        let treasury = Address::generate(&env);
+        let subscriber = Address::generate(&env);
+        let merchant = Address::generate(&env);
+
+        client.init(
+            &token,
+            &7u32,
+            &admin,
+            &10i128,
+            &(7 * 24 * 60 * 60u64),
+        );
+        client.set_protocol_fee(&admin, &treasury, &500);
+
+        use soroban_sdk::String;
+        client.initialize_merchant_config(
+            &merchant,
+            &merchant,
+            &0i32,
+            &0x1Fi32,
+            &None,
+            &String::from_str(&env, "https://example.com"),
+        );
+
+        let charge_amount = 999i128;
+        let sub_id = client.create_subscription(
+            &subscriber,
+            &merchant,
+            &charge_amount,
+            &3_600u64,
+            &false,
+            &None::<i128>,
+            &None::<u64>,
+        );
+
+        token_admin.mint(&subscriber, &10_000i128);
+        client.deposit_funds(&sub_id, &10_000i128, &None);
+
+        env.ledger().set_timestamp(1_800);
+        client.pause_subscription(&sub_id, &subscriber);
+        env.ledger().set_timestamp(2_700);
+        client.resume_subscription(&sub_id, &subscriber);
+        env.ledger().set_timestamp(3_601);
+        client.charge_subscription(&sub_id, &None);
+
+        let merchant_earnings = client.get_merchant_token_earnings(&merchant, &token);
+        let treasury_earnings = client.get_merchant_token_earnings(&treasury, &token);
+
+        assert_eq!(merchant_earnings.accruals.interval, 963);
+        assert_eq!(treasury_earnings.accruals.interval, 36);
+    }
+
+    #[test]
     fn split_payees_remainder_allocated_to_first_payee() {
         // Simulate a set of weights and various net amounts, including tiny values.
         let weights: Vec<u32> = vec![5000, 3000, 2000]; // sums to 10000

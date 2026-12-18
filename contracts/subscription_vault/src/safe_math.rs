@@ -49,9 +49,14 @@ pub fn safe_add_merchant_balance(balance: i128, amount: i128) -> Result<i128, Er
     Ok(new_balance)
 }
 
-/// Checked subtraction for balances. Guarantees that `amount` is non‑negative and that the
-/// balance stays non‑negative after subtraction.
+/// Checked subtraction for balances. Guarantees that the starting balance and `amount` are
+/// non-negative and that the balance stays non-negative after subtraction.
 pub fn safe_sub_balance(balance: i128, amount: i128) -> Result<i128, Error> {
+    // Reject an already-corrupted negative balance before comparing it with
+    // the charge amount. This is the final guard for balance mutations.
+    if balance < 0 {
+        return Err(Error::Underflow);
+    }
     if amount < 0 {
         return Err(Error::Underflow);
     }
@@ -204,6 +209,7 @@ mod tests {
     #[test]
     fn existing_balance_helpers() {
         assert_eq!(safe_add_balance(100, -1), Err(Error::Underflow));
+        assert_eq!(safe_sub_balance(-1, 0), Err(Error::Underflow));
         assert_eq!(safe_sub_balance(0, -1), Err(Error::Underflow));
         assert_eq!(safe_sub_balance(5, 10), Err(Error::Underflow));
         assert_eq!(safe_sub_balance(10, 5), Ok(5));

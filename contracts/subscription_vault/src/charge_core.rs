@@ -23,6 +23,24 @@
 //! before calling `charge_one`, providing defense-in-depth protection even though
 //! this function is naturally safe from external reentrancy.
 //!
+//! # Charge/Cancellation Ordering Invariant
+//!
+//! `charge_subscription` and `cancel_subscription` are separate Soroban
+//! invocations. Soroban commits each invocation atomically, so the two calls
+//! cannot interleave while a balance is checked and deducted:
+//!
+//! - If cancellation commits first, the stored status is `Cancelled` and the
+//!   charge rejects with `NotActive`.
+//! - If charging commits first, the deducted balance is persisted before
+//!   cancellation reads it, and cancellation escrows the remaining balance.
+//!
+//! `safe_sub_balance` is the final guard: it rejects negative starting balances
+//! and any charge that would make the balance negative.
+//!
+//! Paused intervals are tracked separately from the billing timestamp. On a
+//! successful charge, the protocol fee is prorated to the active seconds in
+//! the interval; paused seconds do not contribute to fee routing.
+//!
 //! Merchant crediting happens through internal calls to `merchant::credit_merchant_balance_for_token`,
 //! which only updates storage and does not call external contracts.
 //!
@@ -706,7 +724,26 @@ pub fn charge_one(
             // is an active treasury; if no treasury is set the fee is always 0.
             let (merchant_amount, fee_amount) = if fee_bps > 0 {
                 if let Some(ref _t) = treasury_opt {
-                    let fee = (charge_amount * fee_bps as i128 / 10_000i128).max(1);
+                    let base_fee =
+                        (charge_amount * fee_bps as i128 / 10_000i128).max(1);
+                    let paused_duration = env
+                        .storage()
+                        .persistent()
+                        .get::<_, u64>(&DataKey::PausedDuration(subscription_id))
+                        .unwrap_or(0);
+                    crate::subscription::extend_subscription_ttl(
+                        env,
+                        &DataKey::PausedDuration(subscription_id),
+                    );
+                    let elapsed = now.saturating_sub(sub.last_payment_timestamp);
+                    let active_seconds = elapsed
+                        .saturating_sub(paused_duration)
+                        .min(sub.interval_seconds);
+                    let fee = calculate_fee_for_active_seconds(
+                        base_fee,
+                        sub.interval_seconds,
+                        active_seconds,
+                    )?;
                     let net = safe_sub(charge_amount, fee)?;
                     (net, fee)
                 } else {
@@ -793,6 +830,9 @@ pub fn charge_one(
                 None
             };
             sub.last_payment_timestamp = now.max(sub.last_payment_timestamp);
+            env.storage()
+                .persistent()
+                .remove(&DataKey::PausedDuration(subscription_id));
 
             sub.lifetime_charged = safe_add(sub.lifetime_charged, charge_amount)?;
 
@@ -1832,4 +1872,15 @@ pub fn calculate_prorated_first_charge(
         .checked_add(fractional)
         .ok_or(Error::Overflow)?;
     Ok(prorated.min(amount))
+}
+
+pub(crate) fn calculate_fee_for_active_seconds(
+    base_fee: i128,
+    interval: u64,
+    active_seconds: u64,
+) -> Result<i128, Error> {
+    if active_seconds == 0 {
+        return Ok(0);
+    }
+    calculate_prorated_first_charge(base_fee, interval, active_seconds).map(|fee| fee.max(1))
 }
