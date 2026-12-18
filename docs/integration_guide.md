@@ -116,6 +116,7 @@ withdrawals, pause/resume/cancel, and export calls are **not** blocked.
 | `deposit_funds` | `(subscription_id, subscriber, amount) -> ()` | Subscriber | Must be ≥ `min_topup`. Blocked by emergency stop and blocklist. Emits `FundsDepositedEvent`. Emits `RecoveryReadyEvent` when balance becomes sufficient. |
 | `pause_subscription` | `(subscription_id, authorizer) -> ()` | Subscriber or Merchant | Allowed from `Active` only. Emits `SubscriptionPausedEvent`. |
 | `resume_subscription` | `(subscription_id, authorizer) -> ()` | Subscriber or Merchant | From `Paused`: no balance check. From `GracePeriod` or `InsufficientBalance`: requires `prepaid_balance >= amount`. Emits `SubscriptionResumedEvent`. |
+| `update_subscription_interval` | `(subscription_id, subscriber, merchant, interval_seconds) -> ()` | Subscriber and Merchant | Both parties must authorize. Interval must be between 60 seconds and 365 days; the next due time is recalculated from the last payment timestamp. |
 | `cancel_subscription` | `(subscription_id, authorizer) -> ()` | Subscriber or Merchant | Terminal. Allowed from any non-`Cancelled` state; a call on an already-`Cancelled` subscription is an idempotent no-op (`Ok(())`, no event). Any remaining `prepaid_balance` is moved into the time-locked cancellation escrow. Emits `SubscriptionCancelledEvent` (and `cancellation_escrow_opened` when a balance remains). |
 | `withdraw_subscriber_funds` | `(subscription_id, subscriber) -> ()` | Subscriber | Returns remaining `prepaid_balance` to subscriber. Subscription must be `Cancelled`/`Expired`/`Archived`. When `prepaid_balance` is zero it instead releases a matured cancellation escrow (see `claim_cancellation_escrow`). |
 | `partial_refund` | `(admin, subscription_id, subscriber, amount) -> ()` | Admin | Debits `prepaid_balance` and transfers `amount` back to subscriber. |
@@ -152,9 +153,12 @@ creation and releases it on cancellation or migration.
 | `charge_one_off` | `(subscription_id, merchant, amount) -> ()` | Merchant | Merchant-initiated ad-hoc debit. Blocked by emergency stop. |
 
 `BatchChargeResult` fields: `{ subscription_id: u32, success: bool,
-error_code: u32 }`. `subscription_id` identifies the input item for this
-result independently of vector position. When `success` is `false`,
-`error_code` identifies why that item failed (see [Error Codes](#error-codes-failure-modes--retry-behavior)).
+error_code: u32, error: Option<Error> }`. `subscription_id` identifies the
+input item for this result independently of vector position. When `success` is
+`false`, `error` contains the typed reason for that item's failure and
+`error_code` contains its numeric code (see
+[Error Codes](#error-codes-failure-modes--retry-behavior)). Successful results
+have `error: None` and `error_code: 0`.
 
 ### Merchant
 

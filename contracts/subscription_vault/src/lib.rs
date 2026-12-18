@@ -62,6 +62,8 @@ mod test_merchant_query_ordering;
 #[cfg(test)]
 mod test_subscription_transfer;
 #[cfg(test)]
+mod test_subscription_interval;
+#[cfg(test)]
 mod test_emergency_stop_concurrent_charge;
 #[cfg(test)]
 mod test_sub_account_fee_propagation;
@@ -71,6 +73,8 @@ mod types;
 mod validation;
 #[cfg(test)]
 mod test_auto_pause;
+#[cfg(test)]
+mod test_usage_enabled;
 
 pub use admin::CONFIG_COOLDOWN_SECS;
 pub use validation::MAX_SUBSCRIPTION_AMOUNT;
@@ -1212,10 +1216,11 @@ impl SubscriptionVault {
     /// each charge that succeeds is committed immediately, so if a later id in
     /// the same batch fails, the earlier successful charges are *not* rolled
     /// back. The returned `Vec<BatchChargeResult>` is in request order and
-    /// reports, per id, whether it succeeded and (on failure) the error code,
-    /// so callers can determine exactly which ids were actually charged. The
-    /// nonce is consumed only if at least one result has `success = true`; a
-    /// batch where every item fails leaves the nonce available for retry.
+    /// reports, per id, whether it succeeded and (on failure) the typed error
+    /// and its numeric code, so callers can determine exactly which ids were
+    /// actually charged. The nonce is consumed only if at least one result has
+    /// `success = true`; a batch where every item fails leaves the nonce
+    /// available for retry.
     ///
     /// # Per-subscription idempotency keys
     ///
@@ -1745,6 +1750,7 @@ impl SubscriptionVault {
         while i < subscriptions.len() {
             if let Some(s) = subscriptions.get(i) {
                 let sub = Subscription {
+                    schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
                     subscriber: s.subscriber.clone(),
                     merchant: s.merchant.clone(),
                     token: s.token.clone(),
@@ -2005,6 +2011,26 @@ impl SubscriptionVault {
     /// Get split billing payees configuration.
     pub fn get_split_payees(env: Env, subscription_id: u32) -> Option<SplitPayees> {
         subscription::get_split_payees(&env, subscription_id)
+    }
+
+    /// Change a subscription's billing interval. Both subscriber and merchant must authorize.
+    ///
+    /// The last payment timestamp is unchanged, so the next charge becomes due
+    /// at `last_payment_timestamp + interval_seconds`.
+    pub fn update_subscription_interval(
+        env: Env,
+        subscription_id: u32,
+        subscriber: Address,
+        merchant: Address,
+        interval_seconds: u64,
+    ) -> Result<(), Error> {
+        subscription::do_update_subscription_interval(
+            &env,
+            subscription_id,
+            subscriber,
+            merchant,
+            interval_seconds,
+        )
     }
 
     /// Creates a new subscription using a specific accepted token.
@@ -2619,12 +2645,8 @@ impl SubscriptionVault {
         Ok(())
     }
 
-    /// Reactivate an `Expired` subscription back to `Active` (admin only).
-    ///
-    /// On the `Expired -> Active` transition the expiration timestamp is
-    /// extended to at least one billing interval in the future and the
-    /// ledger-sequence bound is cleared, so the reactivation grants a full
-    /// service period instead of re-expiring on the next charge cycle.
+    /// Legacy admin entrypoint retained for ABI compatibility. Expired
+    /// subscriptions are terminal and cannot be reactivated.
     ///
     /// # Arguments
     ///
@@ -2634,12 +2656,12 @@ impl SubscriptionVault {
     /// # Errors
     ///
     /// * [`Error::Forbidden`] — `admin` is not the stored admin.
-    /// * [`Error::InvalidStatusTransition`] — subscription is not `Expired`
-    ///   (an already-`Active` subscription is an idempotent no-op).
+    /// * [`Error::InvalidStatusTransition`] — subscription is `Expired` or is
+    ///   not `Active` (an already-`Active` subscription is an idempotent no-op).
     ///
     /// # Events
     ///
-    /// Emits [`SubscriptionResumedEvent`] with `previous_status = Expired`.
+    /// No event is emitted for rejected expired subscriptions.
     pub fn reactivate_subscription(
         env: Env,
         admin: Address,
@@ -2873,7 +2895,22 @@ impl SubscriptionVault {
         Ok(())
     }
 
+    /// Withdraw merchant funds from a specific token balance.
+    pub fn withdraw_merchant_funds_for_token(
+        env: Env,
+        merchant: Address,
+        token: Address,
+        amount: i128,
+    ) -> Result<(), Error> {
+        require_not_emergency_stop(&env)?;
+        let _guard =
+            crate::reentrancy::ReentrancyGuard::lock(&env, "withdraw_merchant_funds_for_token")?;
+        merchant::withdraw_merchant_funds_for_token(&env, merchant, token, amount)
+    }
+
     /// Token-specific merchant withdrawal.
+    ///
+    /// Retained as an alias for compatibility with existing clients.
     pub fn withdraw_merchant_token_funds(
         env: Env,
         merchant: Address,
@@ -3360,6 +3397,11 @@ impl SubscriptionVault {
     /// Get merchant subscription count.
     pub fn get_merchant_subscription_count(env: Env, merchant: Address) -> u32 {
         queries::get_merchant_subscription_count(&env, merchant)
+    }
+
+    /// Return all subscription ids indexed for a merchant, in insertion order.
+    pub fn get_merchant_subscription_ids(env: Env, merchant: Address) -> Vec<u32> {
+        queries::get_merchant_subscription_ids(&env, merchant)
     }
 
     /// List subscriptions by subscriber.

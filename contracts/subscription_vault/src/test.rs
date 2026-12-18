@@ -400,7 +400,6 @@ fn manual_can_transition(from: &SubscriptionStatus, to: &SubscriptionStatus) -> 
             | (GracePeriod, InsufficientBalance)
             | (GracePeriod, Expired)
             | (Cancelled, Archived)
-            | (Expired, Active)
             | (Expired, Archived)
     )
 }
@@ -585,6 +584,10 @@ fn test_get_allowed_transitions() {
 
     let ib_targets = get_allowed_transitions(&SubscriptionStatus::InsufficientBalance);
     assert_eq!(ib_targets.len(), 3);
+
+    let expired_targets = get_allowed_transitions(&SubscriptionStatus::Expired);
+    assert_eq!(expired_targets.len(), 1);
+    assert!(expired_targets.contains(&SubscriptionStatus::Archived));
 }
 
 #[test]
@@ -866,12 +869,7 @@ fn test_resume_subscription_from_cancelled_should_fail() {
     test_env.client.resume_subscription(&id, &subscriber);
 }
 
-// ── Admin reactivation of an Expired subscription (Expired -> Active) ──────────
-//
-// `reactivate_subscription` is the only path that performs an Expired -> Active
-// transition. On that transition the expiration bounds are reset so the
-// reactivation grants a full service period instead of re-expiring on the
-// next charge cycle (see acceptance criteria).
+// ── Expired subscriptions are terminal ────────────────────────────────────────
 
 /// Force a subscription into the Expired state with the given expiration
 /// bounds, bypassing the state machine for test setup.
@@ -893,81 +891,40 @@ fn force_expired(
 }
 
 #[test]
-fn test_reactivate_expired_extends_expiration_to_one_interval() {
+fn test_expired_subscription_cannot_be_reactivated_or_deposited() {
     let test_env = TestEnv::default();
     test_env.env.ledger().with_mut(|l| l.timestamp = 1_000_000);
-    let (id, _, _) = fixtures::create_subscription_detailed(
+    let (id, subscriber, _) = fixtures::create_subscription_detailed(
         &test_env.env,
         &test_env.client,
         SubscriptionStatus::Active,
         AMOUNT,
         INTERVAL,
     );
-    // Expired via a wall-clock bound already reached.
-    force_expired(&test_env.env, &test_env.client, id, Some(1_000_000), None);
+    force_expired(&test_env.env, &test_env.client, id, None, None);
     assert_eq!(
         test_env.client.get_subscription(&id).status,
         SubscriptionStatus::Expired
     );
 
-    let now = test_env.env.ledger().timestamp();
-    test_env.client.reactivate_subscription(&test_env.admin, &id);
-
-    let sub = test_env.client.get_subscription(&id);
-    assert_eq!(sub.status, SubscriptionStatus::Active);
-    assert_eq!(sub.expires_at, Some(now.saturating_add(INTERVAL)));
-    assert_eq!(sub.expires_at_ledger, None);
-}
-
-#[test]
-fn test_reactivate_expired_preserves_far_future_expiration() {
-    let test_env = TestEnv::default();
-    test_env.env.ledger().with_mut(|l| l.timestamp = 1_000_000);
-    let (id, _, _) = fixtures::create_subscription_detailed(
-        &test_env.env,
-        &test_env.client,
-        SubscriptionStatus::Active,
-        AMOUNT,
-        INTERVAL,
-    );
-    let far = 1_000_000u64.saturating_add(INTERVAL.saturating_mul(10));
-    force_expired(&test_env.env, &test_env.client, id, Some(far), None);
-
-    test_env.client.reactivate_subscription(&test_env.admin, &id);
-
-    let sub = test_env.client.get_subscription(&id);
-    assert_eq!(sub.status, SubscriptionStatus::Active);
-    // Already >= one interval out, so it must be left unchanged.
-    assert_eq!(sub.expires_at, Some(far));
-    assert_eq!(sub.expires_at_ledger, None);
-}
-
-#[test]
-fn test_reactivate_expired_clears_stale_ledger_bound() {
-    let test_env = TestEnv::default();
-    test_env.env.ledger().with_mut(|l| l.timestamp = 1_000_000);
-    let (id, _, _) = fixtures::create_subscription_detailed(
-        &test_env.env,
-        &test_env.client,
-        SubscriptionStatus::Active,
-        AMOUNT,
-        INTERVAL,
-    );
-    // Expired via a ledger-sequence bound (no wall-clock bound set).
-    force_expired(&test_env.env, &test_env.client, id, None, Some(1));
+    let before = test_env.client.get_subscription(&id);
     assert_eq!(
-        test_env.client.get_subscription(&id).status,
-        SubscriptionStatus::Expired
+        test_env.client.try_reactivate_subscription(&test_env.admin, &id),
+        Err(Ok(Error::InvalidStatusTransition))
     );
-
-    let now = test_env.env.ledger().timestamp();
-    test_env.client.reactivate_subscription(&test_env.admin, &id);
-
-    let sub = test_env.client.get_subscription(&id);
-    assert_eq!(sub.status, SubscriptionStatus::Active);
-    assert_eq!(sub.expires_at, Some(now.saturating_add(INTERVAL)));
-    // Stale ledger bound is cleared so it cannot re-expire the reactivation.
-    assert_eq!(sub.expires_at_ledger, None);
+    assert_eq!(
+        test_env.client.try_resume_subscription(&id, &subscriber),
+        Err(Ok(Error::InvalidStatusTransition))
+    );
+    assert_eq!(
+        test_env.client.try_deposit_funds(&id, &AMOUNT, &None),
+        Err(Ok(Error::SubscriptionExpired))
+    );
+    let after = test_env.client.get_subscription(&id);
+    assert_eq!(after.status, SubscriptionStatus::Expired);
+    assert_eq!(after.prepaid_balance, before.prepaid_balance);
+    assert_eq!(after.expires_at, before.expires_at);
+    assert_eq!(after.expires_at_ledger, before.expires_at_ledger);
 }
 
 #[test]
@@ -1247,6 +1204,7 @@ fn test_invalid_insufficient_balance_to_paused() {
 fn test_subscription_struct_status_field() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -1275,6 +1233,7 @@ fn test_subscription_struct_with_lifetime_cap() {
     let env = Env::default();
     let cap = 120_000_000i128; // 120 USDC
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -2204,26 +2163,31 @@ fn test_batch_charge() {
     // id1: Success
     assert_eq!(results.get(0).unwrap().subscription_id, id1);
     assert!(results.get(0).unwrap().success);
+    assert_eq!(results.get(0).unwrap().error, None);
 
     // 999: NotFound (404)
     assert_eq!(results.get(1).unwrap().subscription_id, 999);
     assert!(!results.get(1).unwrap().success);
     assert_eq!(results.get(1).unwrap().error_code, Error::NotFound as u32);
+    assert_eq!(results.get(1).unwrap().error, Some(Error::NotFound));
 
     // id2: InsufficientBalance (1003)
     assert_eq!(results.get(2).unwrap().subscription_id, id2);
     assert!(!results.get(2).unwrap().success);
     assert_eq!(results.get(2).unwrap().error_code, Error::InsufficientBalance as u32);
+    assert_eq!(results.get(2).unwrap().error, Some(Error::InsufficientBalance));
 
     // id3: NotActive (1002)
     assert_eq!(results.get(3).unwrap().subscription_id, id3);
     assert!(!results.get(3).unwrap().success);
     assert_eq!(results.get(3).unwrap().error_code, Error::NotActive as u32);
+    assert_eq!(results.get(3).unwrap().error, Some(Error::NotActive));
 
     // id4: IntervalNotElapsed (1001)
     assert_eq!(results.get(4).unwrap().subscription_id, id4);
     assert!(!results.get(4).unwrap().success);
     assert_eq!(results.get(4).unwrap().error_code, Error::IntervalNotElapsed as u32);
+    assert_eq!(results.get(4).unwrap().error, Some(Error::IntervalNotElapsed));
 }
 
 #[test]
@@ -3104,6 +3068,7 @@ fn test_next_charge_info() {
 fn test_compute_next_charge_info_active() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3131,6 +3096,7 @@ fn test_compute_next_charge_info_active() {
 fn test_compute_next_charge_info_paused() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3158,6 +3124,7 @@ fn test_compute_next_charge_info_paused() {
 fn test_compute_next_charge_info_cancelled() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3184,6 +3151,7 @@ fn test_compute_next_charge_info_cancelled() {
 fn test_compute_next_charge_info_insufficient_balance() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -3319,6 +3287,7 @@ fn test_estimate_topup_overflow_protection() {
 fn test_compute_next_charge_info_overflow_protection() {
     let env = Env::default();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: Address::generate(&env),
         merchant: Address::generate(&env),
         token: Address::generate(&env),
@@ -4675,7 +4644,7 @@ fn test_withdraw_merchant_funds_partial_then_full_succeeds() {
 }
 
 #[test]
-fn test_withdraw_merchant_token_funds_only_debits_requested_bucket_and_emits_event() {
+fn test_withdraw_merchant_funds_for_token_only_debits_requested_bucket_and_emits_event() {
     let env = Env::default();
     env.mock_all_auths();
     let contract_id = env.register(SubscriptionVault, ());
@@ -4698,15 +4667,7 @@ fn test_withdraw_merchant_token_funds_only_debits_requested_bucket_and_emits_eve
     soroban_sdk::token::StellarAssetClient::new(&env, &token_a).mint(&contract_id, &5_000_000i128);
     soroban_sdk::token::StellarAssetClient::new(&env, &token_b).mint(&contract_id, &7_000_000i128);
 
-    env.as_contract(&contract_id, || {
-        crate::merchant::withdraw_merchant_funds_for_token(
-            &env,
-            merchant.clone(),
-            token_b.clone(),
-            2_000_000i128,
-        )
-    })
-    .unwrap();
+    client.withdraw_merchant_funds_for_token(&merchant, &token_b, &2_000_000i128);
 
     assert_eq!(
         client.get_merchant_balance_by_token(&merchant, &token_a),
@@ -9668,6 +9629,7 @@ mod storage_layout {
         let token = Address::generate(&env);
 
         let original = Subscription {
+            schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
             subscriber: subscriber.clone(),
             merchant: merchant.clone(),
             token: token.clone(),
@@ -9693,6 +9655,10 @@ mod storage_layout {
                 .expect("subscription must be present");
 
             assert_eq!(loaded.amount, 10_000_000);
+            assert_eq!(
+                loaded.schema_version,
+                crate::types::SUBSCRIPTION_SCHEMA_VERSION
+            );
             assert_eq!(loaded.interval_seconds, INTERVAL);
             assert_eq!(loaded.last_payment_timestamp, T0);
             assert_eq!(loaded.status, SubscriptionStatus::Active);
@@ -9774,6 +9740,7 @@ mod storage_layout {
 
         // Simulate a "legacy" record written with no cap fields.
         let legacy = Subscription {
+            schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
             subscriber: subscriber.clone(),
             merchant: merchant.clone(),
             token: token.clone(),
@@ -10922,6 +10889,12 @@ fn test_transition_to_invalid_transitions_no_mutation() {
     assert!(transition_to(&mut status, SubscriptionStatus::Paused).is_err());
     assert_eq!(status, original);
 
+    // GracePeriod -> Paused is not defined and must remain rejected.
+    let mut status = SubscriptionStatus::GracePeriod;
+    let original = status;
+    assert!(transition_to(&mut status, SubscriptionStatus::Paused).is_err());
+    assert_eq!(status, original);
+
     // Archived -> Active (terminal state)
     let mut status = SubscriptionStatus::Archived;
     let original = status;
@@ -10992,7 +10965,6 @@ fn test_exhaustive_valid_transitions_matrix() {
         (SubscriptionStatus::GracePeriod, SubscriptionStatus::InsufficientBalance),
         (SubscriptionStatus::GracePeriod, SubscriptionStatus::Expired),
         // From Expired
-        (SubscriptionStatus::Expired, SubscriptionStatus::Active),
         (SubscriptionStatus::Expired, SubscriptionStatus::Archived),
         // From Archived - no outgoing transitions (terminal)
     ];
@@ -11024,6 +10996,7 @@ fn test_critical_security_transitions_blocked() {
         (SubscriptionStatus::Archived, SubscriptionStatus::InsufficientBalance),
         (SubscriptionStatus::Archived, SubscriptionStatus::GracePeriod),
         (SubscriptionStatus::Archived, SubscriptionStatus::Expired),
+        (SubscriptionStatus::Expired, SubscriptionStatus::Active),
     ];
 
     for (from, to) in terminal_violations {

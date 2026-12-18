@@ -51,6 +51,22 @@ As a consequence there is no "TTL-zero eviction race": a persistent entry cannot
 
 Both writes are also ordered before any external interaction (Checks-Effects-Interactions), and re-entrant calls are additionally blocked by the contract's reentrancy guard.
 
+### Charge/cancellation ordering invariant
+
+`charge_subscription` and `cancel_subscription` are separate Soroban
+invocations. Each invocation is committed atomically, so their storage reads
+and writes cannot interleave:
+
+- If cancellation commits first, the stored status is `Cancelled` and a
+  subsequent charge is rejected with `NotActive`.
+- If charging commits first, the deducted `prepaid_balance` is persisted
+  before cancellation reads it, and cancellation escrows the remaining
+  balance.
+
+The charge path additionally uses `safe_sub_balance` as a final guard. It
+rejects an already-negative balance and rejects a deduction that would make
+the balance negative; a failed charge leaves the stored balance unchanged.
+
 ### Window behaviour
 
 - **During the window** (`now < released_at`): the merchant may call `lodge_escrow_dispute` to convert the escrow into a live `Dispute`. The subscriber cannot yet claim; `claim_cancellation_escrow` and the escrow branch of `withdraw_subscriber_funds` fail with `EscrowNotReleased`.

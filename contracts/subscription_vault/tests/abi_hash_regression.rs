@@ -234,6 +234,8 @@ mod abi_hash_regression {
         // ── Merchant group ────────────────────────────────────────────────────
         let merchant_required = [
             "withdraw_merchant_funds",
+            "withdraw_merchant_funds_for_token",
+            "withdraw_merchant_token_funds",
             "get_merchant_balance",
             "set_payout_schedule",
             "flush_payouts",
@@ -244,6 +246,7 @@ mod abi_hash_regression {
             "clear_merchant_vacation",
             "register_sub_account",
             "withdraw_sub_account_funds",
+            "get_merchant_subscription_ids",
             "register_plan",
             "deprecate_plan",
         ];

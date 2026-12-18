@@ -6,7 +6,7 @@
 //! array will break these tests, requiring a deliberate update and review
 //! of on-chain migration impact.
 
-use crate::types::{DataKey, KycKey, KNOWN_INSTANCE_KEY_DISCRIMINANTS};
+use crate::types::{DataKey, KycKey, VersionedDataKey, KNOWN_INSTANCE_KEY_DISCRIMINANTS};
 use soroban_sdk::testutils::Address as _;
 use soroban_sdk::{Address, BytesN, Env, IntoVal, String, Symbol, TryFromVal, Val, Vec};
 
@@ -236,6 +236,23 @@ fn test_datakey_serialized_discriminants_snapshot() {
             .expect("serialized DataKey enum tag is a u32");
         assert_eq!(actual, *expected, "serialized DataKey discriminant changed");
     }
+}
+
+#[test]
+fn test_versioned_datakey_round_trips_without_changing_legacy_key() {
+    let env = env();
+    let legacy_key = DataKey::Sub(42);
+    let versioned_key = legacy_key.with_version(1);
+
+    assert_eq!(legacy_key.canonical_discriminant(), 6);
+    assert_eq!(versioned_key.version, 1);
+    assert_eq!(versioned_key.key.canonical_discriminant(), 6);
+
+    let serialized: Val = versioned_key.into_val(&env);
+    let decoded = VersionedDataKey::try_from_val(&env, &serialized)
+        .expect("versioned DataKey serializes and deserializes");
+    assert_eq!(decoded.version, 1);
+    assert_eq!(decoded.key.canonical_discriminant(), 6);
 }
 
 // ── No duplicate discriminants ────────────────────────────────────────────────

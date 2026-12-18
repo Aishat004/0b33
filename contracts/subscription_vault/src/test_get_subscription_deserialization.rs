@@ -4,7 +4,7 @@
 
 use crate::types::DataKey;
 use crate::{Error, SubscriptionVault, SubscriptionVaultClient};
-use soroban_sdk::testutils::Address as _;
+use soroban_sdk::testutils::{Address as _, Ledger as _};
 use soroban_sdk::{contracttype, Address, Env, String, Symbol};
 
 #[contracttype]
@@ -29,6 +29,29 @@ fn setup() -> (Env, Address, SubscriptionVaultClient<'static>, Address) {
 
     let merchant = Address::generate(&env);
     (env, contract_id, client, merchant)
+}
+
+#[test]
+fn get_subscription_returns_serialized_expiration_timestamp() {
+    let (env, _contract_id, client, merchant) = setup();
+    let subscriber = Address::generate(&env);
+    let expires_at = env.ledger().timestamp() + 3_600;
+
+    let subscription_id = client.create_subscription(
+        &subscriber,
+        &merchant,
+        &1_000_000i128,
+        &3_600u64,
+        &false,
+        &None::<i128>,
+        &Some(expires_at),
+        &None::<u32>,
+        &None::<Symbol>,
+        &false,
+    );
+
+    let subscription = client.get_subscription(&subscription_id);
+    assert_eq!(subscription.expires_at, Some(expires_at));
 }
 
 #[test]

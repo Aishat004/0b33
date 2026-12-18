@@ -11,6 +11,9 @@ use soroban_sdk::{
 /// since version 3 added the originating contract address.
 pub const BASE_EVENT_SCHEMA_VERSION: u32 = 3;
 
+/// Current version written to persisted subscription records.
+pub const SUBSCRIPTION_SCHEMA_VERSION: u8 = 1;
+
 /// Latest event schema version across all event types.
 ///
 /// Kept for compatibility; new consumers should use the version constant for
@@ -448,6 +451,12 @@ pub enum DataKey {
     /// Global requirement that merchants have active KYC before receiving charges.
     /// Discriminant 90.
     KycRequired,
+    /// Timestamp when a subscription entered its current pause window.
+    /// Persistent-tier key, appended to preserve existing discriminants.
+    PauseStart(u32),
+    /// Accumulated paused seconds for the current billing period.
+    /// Persistent-tier key, appended to preserve existing discriminants.
+    PausedDuration(u32),
 }
 
 impl DataKey {
@@ -545,6 +554,8 @@ impl DataKey {
             DataKey::IdempotencyTtlSecs => 88,
             DataKey::MerchantCreditLimits(_) => 89,
             DataKey::KycRequired => 90,
+            DataKey::PauseStart(_) => 91,
+            DataKey::PausedDuration(_) => 92,
         }
     }
 
@@ -552,6 +563,29 @@ impl DataKey {
     /// allowlist ([`KNOWN_INSTANCE_KEY_DISCRIMINANTS`]).
     pub fn is_known_instance_key(&self) -> bool {
         is_known_instance_discriminant(self.canonical_discriminant())
+    }
+}
+
+/// Versioned representation for storage keys introduced by a future migration.
+///
+/// Existing records use the unversioned [`DataKey`] encoding and must keep doing
+/// so until a migration explicitly reads and moves them. A `VersionedDataKey`
+/// encodes the version alongside any `DataKey` variant, allowing migration code
+/// to distinguish the new layout without changing the legacy discriminants.
+#[contracttype(export = false)]
+#[derive(Clone, Debug)]
+pub struct VersionedDataKey {
+    pub version: u8,
+    pub key: DataKey,
+}
+
+impl DataKey {
+    /// Builds a version-prefixed key for the versioned storage layout.
+    pub fn with_version(&self, version: u8) -> VersionedDataKey {
+        VersionedDataKey {
+            version,
+            key: self.clone(),
+        }
     }
 }
 
@@ -665,7 +699,7 @@ pub enum SubscriptionStatus {
     InsufficientBalance = 3,
     /// Subscription is in grace period after a missed charge.
     GracePeriod = 4,
-    /// Subscription has automatically expired based on its expiration timestamp.
+    /// Subscription has expired and is terminal except for archival.
     Expired = 5,
     /// Subscription is archived (reduced storage, read-only).
     Archived = 6,
@@ -675,6 +709,8 @@ pub enum SubscriptionStatus {
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct Subscription {
+    /// Version of this subscription's persisted field layout.
+    pub schema_version: u8,
     pub subscriber: Address,
     pub merchant: Address,
     /// Settlement token address used for all transfers on this subscription.
@@ -1744,6 +1780,7 @@ pub struct BatchChargeResult {
     pub subscription_id: u32,
     pub success: bool,
     pub error_code: u32,
+    pub error: Option<Error>,
 }
 
 /// Outcome of a detailed batch charge request.

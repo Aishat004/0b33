@@ -19,6 +19,7 @@
 //! | `bulk_pause_one` | `do_bulk_pause_subscriptions` → `bulk_precheck` | `require_admin_or_operator_auth` |
 //! | `bulk_cancel_one` | `do_bulk_cancel_subscriptions` → `bulk_precheck` | `require_admin_or_operator_auth` |
 //! | `bulk_deposit_one` | `do_bulk_deposit_funds` → `bulk_precheck` | `require_admin_or_operator_auth` |
+//! | `do_update_subscription_interval` | itself | subscriber + merchant auth and identity |
 //! | `bulk_precheck` | `do_bulk_*` entrypoints | `require_admin_or_operator_auth` (self-owned) |
 //!
 //! `bulk_precheck` is the only private helper that performs auth; it is called
@@ -714,6 +715,7 @@ pub fn do_create_subscription_with_token(
     enforce_credit_limit_for_delta(env, &subscriber, &token, amount)?;
 
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: subscriber.clone(),
         merchant: merchant.clone(),
         token: token.clone(),
@@ -869,6 +871,9 @@ pub fn do_deposit_funds(
     // CHECKS: Validate all preconditions before any state mutations
     if sub.status == SubscriptionStatus::Cancelled {
         return Err(Error::InvalidStatusTransition);
+    }
+    if sub.status == SubscriptionStatus::Expired {
+        return Err(Error::SubscriptionExpired);
     }
 
     let min_topup: i128 = crate::admin::get_min_topup(env)?;
@@ -1640,6 +1645,44 @@ pub fn do_set_auto_renew(
     Ok(())
 }
 
+/// Update a subscription's billing interval with consent from both parties.
+///
+/// The current billing period remains anchored to `last_payment_timestamp`;
+/// changing the interval changes the next due timestamp to
+/// `last_payment_timestamp + interval_seconds`.
+pub fn do_update_subscription_interval(
+    env: &Env,
+    subscription_id: u32,
+    subscriber: Address,
+    merchant: Address,
+    interval_seconds: u64,
+) -> Result<(), Error> {
+    subscriber.require_auth();
+    merchant.require_auth();
+
+    let mut sub = get_subscription(env, subscription_id)?;
+    if sub.subscriber != subscriber || sub.merchant != merchant {
+        return Err(Error::Unauthorized);
+    }
+
+    if sub.status == SubscriptionStatus::Cancelled {
+        return Err(Error::InvalidStatusTransition);
+    }
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(env.ledger().timestamp(), env.ledger().sequence())
+    {
+        return Err(Error::SubscriptionExpired);
+    }
+    if sub.status == SubscriptionStatus::Archived {
+        return Err(Error::NotActive);
+    }
+
+    validate_interval(interval_seconds)?;
+    sub.interval_seconds = interval_seconds;
+    write_subscription(env, subscription_id, &sub);
+    Ok(())
+}
+
 /// Pause a subscription (no charges until resumed).
 ///
 /// # Authorization
@@ -1717,6 +1760,10 @@ fn apply_pause(
     transition_to(&mut sub.status, SubscriptionStatus::Paused)?;
 
     write_subscription(env, subscription_id, &sub);
+    env.storage()
+        .persistent()
+        .set(&DataKey::PauseStart(subscription_id), &env.ledger().timestamp());
+    extend_subscription_ttl(env, &DataKey::PauseStart(subscription_id));
     // Only `Active -> Paused` is a valid transition here (see state_machine),
     // so this always corresponds to a subscription actually leaving `Active`.
     decrement_subscriber_active_count(env, &sub.subscriber);
@@ -1733,6 +1780,36 @@ fn apply_pause(
         },
     );
 
+    Ok(())
+}
+
+fn finish_pause_window(env: &Env, subscription_id: u32, now: u64) -> Result<(), Error> {
+    let pause_start = env
+        .storage()
+        .persistent()
+        .get::<_, u64>(&DataKey::PauseStart(subscription_id));
+    let Some(pause_start) = pause_start else {
+        return Ok(());
+    };
+    extend_subscription_ttl(env, &DataKey::PauseStart(subscription_id));
+
+    let paused_seconds = now.saturating_sub(pause_start);
+    let previous = env
+        .storage()
+        .persistent()
+        .get::<_, u64>(&DataKey::PausedDuration(subscription_id))
+        .unwrap_or(0);
+    let accumulated = previous
+        .checked_add(paused_seconds)
+        .ok_or(Error::Overflow)?;
+
+    env.storage()
+        .persistent()
+        .remove(&DataKey::PauseStart(subscription_id));
+    env.storage()
+        .persistent()
+        .set(&DataKey::PausedDuration(subscription_id), &accumulated);
+    extend_subscription_ttl(env, &DataKey::PausedDuration(subscription_id));
     Ok(())
 }
 
@@ -1799,6 +1876,9 @@ pub fn do_resume_subscription(
     let previous_status = sub.status;
     transition_to(&mut sub.status, SubscriptionStatus::Active)?;
 
+    if previous_status == SubscriptionStatus::Paused {
+        finish_pause_window(env, subscription_id, env.ledger().timestamp())?;
+    }
     write_subscription(env, subscription_id, &sub);
     // Only re-increment when resuming from `Paused`: that's the only source
     // state this contract ever decremented the counter for. Resuming from
@@ -1826,26 +1906,10 @@ pub fn do_resume_subscription(
     Ok(())
 }
 
-/// Reactivate an `Expired` subscription back to `Active` (admin only).
+/// Legacy admin entrypoint retained for ABI compatibility.
 ///
-/// Expiration is otherwise a near-terminal state — only withdraw, cleanup,
-/// and read-only queries are permitted on an `Expired` subscription. This
-/// entrypoint lets the contract admin revive a subscription that has lapsed
-/// (for example, one that expired via a stale `expires_at` /
-/// `expires_at_ledger` bound rather than an intentional end of service).
-///
-/// On the `Expired -> Active` transition the wall-clock expiration is
-/// extended to at least one billing interval in the future and the
-/// ledger-sequence bound is cleared, so the reactivation grants a full
-/// service period instead of re-expiring on the next charge cycle.
-///
-/// # Authorization
-/// Only the contract admin may reactivate; the subscriber and merchant cannot.
-///
-/// # Errors
-/// * [`Error::Forbidden`] — `admin` is not the stored contract admin.
-/// * [`Error::InvalidStatusTransition`] — subscription is not `Expired`. An
-///   already-`Active` subscription is an idempotent no-op (returns `Ok`).
+/// Expired subscriptions are terminal and cannot be reactivated. An already
+/// active subscription remains an idempotent no-op.
 pub fn do_reactivate_subscription(
     env: &Env,
     admin: Address,
@@ -1859,34 +1923,7 @@ pub fn do_reactivate_subscription(
     if sub.status == SubscriptionStatus::Active {
         return Ok(());
     }
-    // Only an Expired subscription can be reactivated to Active.
-    if sub.status != SubscriptionStatus::Expired {
-        return Err(Error::InvalidStatusTransition);
-    }
-
-    let now = env.ledger().timestamp();
-
-    // Acceptance criterion: on Expired -> Active, clear or extend the
-    // expiration timestamp to at least the billing interval in the future so
-    // the reactivation grants a full service period instead of re-expiring
-    // immediately on the next charge cycle.
-    let min_expires_at = now.saturating_add(sub.interval_seconds);
-    let needs_extend = match sub.expires_at {
-        None => true,
-        Some(exp) => exp < min_expires_at,
-    };
-    if needs_extend {
-        sub.expires_at = Some(min_expires_at);
-    }
-    // Clear the stale ledger-sequence bound: a reactivation must not be
-    // constrained by a block-height bound that already fired.
-    sub.expires_at_ledger = None;
-    sub.grace_start_timestamp = None;
-
-    transition_to(&mut sub.status, SubscriptionStatus::Active)?;
-    write_subscription(env, subscription_id, &sub);
-
-    Ok(())
+    Err(Error::InvalidStatusTransition)
 }
 
 /// Resume a subscription paused while its subscriber was blocklisted.
@@ -1907,6 +1944,7 @@ pub(crate) fn resume_after_blocklist_removal(
 
     let previous_status = sub.status;
     transition_to(&mut sub.status, SubscriptionStatus::Active)?;
+    finish_pause_window(env, subscription_id, env.ledger().timestamp())?;
     write_subscription(env, subscription_id, &sub);
     increment_subscriber_active_count(env, &sub.subscriber);
 
@@ -2279,7 +2317,9 @@ fn bulk_deposit_one(
 
     let now = env.ledger().timestamp();
     // Expiration guard
-    if sub.is_expired(now, env.ledger().sequence()) {
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(now, env.ledger().sequence())
+    {
         return crate::types::BulkDepositResult {
             subscription_id,
             success: false,
@@ -2478,7 +2518,9 @@ pub fn do_charge_one_off(
 
     let now = env.ledger().timestamp();
     // Expiration guard
-    if sub.is_expired(now, env.ledger().sequence()) {
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(now, env.ledger().sequence())
+    {
         if sub.status != SubscriptionStatus::Expired {
             transition_to(&mut sub.status, SubscriptionStatus::Expired)?;
             write_subscription(env, subscription_id, &sub);
@@ -3129,7 +3171,9 @@ pub fn do_deposit_funds_on_behalf(
     }
 
     // Expiration guard
-    if sub.is_expired(now, env.ledger().sequence()) {
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(now, env.ledger().sequence())
+    {
         if sub.status != SubscriptionStatus::Expired {
             transition_to(&mut sub.status, SubscriptionStatus::Expired)?;
             write_subscription(env, subscription_id, &sub);
@@ -3620,6 +3664,7 @@ pub fn do_create_subscription_from_plan(
     let now = env.ledger().timestamp();
     let trial_delay = plan.effective_trial_period_seconds();
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: subscriber.clone(),
         merchant: plan.merchant.clone(),
         token: plan.token.clone(),
