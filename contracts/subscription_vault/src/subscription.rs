@@ -19,6 +19,7 @@
 //! | `bulk_pause_one` | `do_bulk_pause_subscriptions` → `bulk_precheck` | `require_admin_or_operator_auth` |
 //! | `bulk_cancel_one` | `do_bulk_cancel_subscriptions` → `bulk_precheck` | `require_admin_or_operator_auth` |
 //! | `bulk_deposit_one` | `do_bulk_deposit_funds` → `bulk_precheck` | `require_admin_or_operator_auth` |
+//! | `do_update_subscription_interval` | itself | subscriber + merchant auth and identity |
 //! | `bulk_precheck` | `do_bulk_*` entrypoints | `require_admin_or_operator_auth` (self-owned) |
 //!
 //! `bulk_precheck` is the only private helper that performs auth; it is called
@@ -1637,6 +1638,44 @@ pub fn do_set_auto_renew(
         },
     );
 
+    Ok(())
+}
+
+/// Update a subscription's billing interval with consent from both parties.
+///
+/// The current billing period remains anchored to `last_payment_timestamp`;
+/// changing the interval changes the next due timestamp to
+/// `last_payment_timestamp + interval_seconds`.
+pub fn do_update_subscription_interval(
+    env: &Env,
+    subscription_id: u32,
+    subscriber: Address,
+    merchant: Address,
+    interval_seconds: u64,
+) -> Result<(), Error> {
+    subscriber.require_auth();
+    merchant.require_auth();
+
+    let mut sub = get_subscription(env, subscription_id)?;
+    if sub.subscriber != subscriber || sub.merchant != merchant {
+        return Err(Error::Unauthorized);
+    }
+
+    if sub.status == SubscriptionStatus::Cancelled {
+        return Err(Error::InvalidStatusTransition);
+    }
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(env.ledger().timestamp(), env.ledger().sequence())
+    {
+        return Err(Error::SubscriptionExpired);
+    }
+    if sub.status == SubscriptionStatus::Archived {
+        return Err(Error::NotActive);
+    }
+
+    validate_interval(interval_seconds)?;
+    sub.interval_seconds = interval_seconds;
+    write_subscription(env, subscription_id, &sub);
     Ok(())
 }
 

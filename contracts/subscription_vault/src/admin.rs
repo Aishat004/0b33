@@ -642,7 +642,7 @@ pub(crate) fn read_cached_admin_config(env: &Env) -> Result<CachedAdminConfig, E
 ///
 /// Duplicate IDs within the same batch are rejected: the first occurrence is
 /// processed normally; any subsequent occurrence of the same ID produces a
-/// `BatchChargeResult { success: false, error_code: Error::Replay }` without
+/// `BatchChargeResult { success: false, error: Some(Error::Replay) }` without
 /// touching contract state.
 pub(crate) fn execute_batch_charge(
     env: &Env,
@@ -668,8 +668,10 @@ pub(crate) fn execute_batch_charge(
         // by the first charge in the same transaction context.
         if seen.contains_key(id) {
             results.push_back(BatchChargeResult {
+                subscription_id: id,
                 success: false,
                 error_code: Error::Replay.to_code(),
+                error: Some(Error::Replay),
             });
             continue;
         }
@@ -690,32 +692,38 @@ pub(crate) fn execute_batch_charge(
                 subscription_id: id,
                 success: true,
                 error_code: 0,
+                error: None,
             },
             Ok(ChargeExecutionResult::InsufficientBalance) => BatchChargeResult {
                 subscription_id: id,
                 success: false,
                 error_code: Error::InsufficientBalance.to_code(),
+                error: Some(Error::InsufficientBalance),
             },
             Ok(ChargeExecutionResult::LifetimeCapReached) => BatchChargeResult {
                 subscription_id: id,
                 success: false,
                 error_code: Error::LifetimeCapReached.to_code(),
+                error: Some(Error::LifetimeCapReached),
             },
             Ok(ChargeExecutionResult::ScheduledCancellation) => BatchChargeResult {
                 subscription_id: id,
                 success: true,
                 error_code: 0,
+                error: None,
             },
             // auto_renew=false and interval elapsed: silently skip without error.
             Ok(ChargeExecutionResult::Skipped) => BatchChargeResult {
                 subscription_id: id,
                 success: true,
                 error_code: 0,
+                error: None,
             },
             Err(e) => BatchChargeResult {
                 subscription_id: id,
                 success: false,
                 error_code: e.to_code(),
+                error: Some(e),
             },
         };
         results.push_back(res);

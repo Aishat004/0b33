@@ -62,6 +62,8 @@ mod test_merchant_query_ordering;
 #[cfg(test)]
 mod test_subscription_transfer;
 #[cfg(test)]
+mod test_subscription_interval;
+#[cfg(test)]
 mod test_emergency_stop_concurrent_charge;
 #[cfg(test)]
 mod test_sub_account_fee_propagation;
@@ -1214,10 +1216,11 @@ impl SubscriptionVault {
     /// each charge that succeeds is committed immediately, so if a later id in
     /// the same batch fails, the earlier successful charges are *not* rolled
     /// back. The returned `Vec<BatchChargeResult>` is in request order and
-    /// reports, per id, whether it succeeded and (on failure) the error code,
-    /// so callers can determine exactly which ids were actually charged. The
-    /// nonce is consumed only if at least one result has `success = true`; a
-    /// batch where every item fails leaves the nonce available for retry.
+    /// reports, per id, whether it succeeded and (on failure) the typed error
+    /// and its numeric code, so callers can determine exactly which ids were
+    /// actually charged. The nonce is consumed only if at least one result has
+    /// `success = true`; a batch where every item fails leaves the nonce
+    /// available for retry.
     ///
     /// # Per-subscription idempotency keys
     ///
@@ -2007,6 +2010,26 @@ impl SubscriptionVault {
     /// Get split billing payees configuration.
     pub fn get_split_payees(env: Env, subscription_id: u32) -> Option<SplitPayees> {
         subscription::get_split_payees(&env, subscription_id)
+    }
+
+    /// Change a subscription's billing interval. Both subscriber and merchant must authorize.
+    ///
+    /// The last payment timestamp is unchanged, so the next charge becomes due
+    /// at `last_payment_timestamp + interval_seconds`.
+    pub fn update_subscription_interval(
+        env: Env,
+        subscription_id: u32,
+        subscriber: Address,
+        merchant: Address,
+        interval_seconds: u64,
+    ) -> Result<(), Error> {
+        subscription::do_update_subscription_interval(
+            &env,
+            subscription_id,
+            subscriber,
+            merchant,
+            interval_seconds,
+        )
     }
 
     /// Creates a new subscription using a specific accepted token.
