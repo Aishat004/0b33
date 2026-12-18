@@ -1745,6 +1745,7 @@ impl SubscriptionVault {
         while i < subscriptions.len() {
             if let Some(s) = subscriptions.get(i) {
                 let sub = Subscription {
+                    schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
                     subscriber: s.subscriber.clone(),
                     merchant: s.merchant.clone(),
                     token: s.token.clone(),

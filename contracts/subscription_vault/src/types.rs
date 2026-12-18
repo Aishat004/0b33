@@ -11,6 +11,9 @@ use soroban_sdk::{
 /// since version 3 added the originating contract address.
 pub const BASE_EVENT_SCHEMA_VERSION: u32 = 3;
 
+/// Current version written to persisted subscription records.
+pub const SUBSCRIPTION_SCHEMA_VERSION: u8 = 1;
+
 /// Latest event schema version across all event types.
 ///
 /// Kept for compatibility; new consumers should use the version constant for
@@ -556,6 +559,29 @@ impl DataKey {
     }
 }
 
+/// Versioned representation for storage keys introduced by a future migration.
+///
+/// Existing records use the unversioned [`DataKey`] encoding and must keep doing
+/// so until a migration explicitly reads and moves them. A `VersionedDataKey`
+/// encodes the version alongside any `DataKey` variant, allowing migration code
+/// to distinguish the new layout without changing the legacy discriminants.
+#[contracttype(export = false)]
+#[derive(Clone, Debug)]
+pub struct VersionedDataKey {
+    pub version: u8,
+    pub key: DataKey,
+}
+
+impl DataKey {
+    /// Builds a version-prefixed key for the versioned storage layout.
+    pub fn with_version(&self, version: u8) -> VersionedDataKey {
+        VersionedDataKey {
+            version,
+            key: self.clone(),
+        }
+    }
+}
+
 /// Canonical set of [`DataKey`] discriminants that legitimately live in
 /// **instance** storage.
 pub const KNOWN_INSTANCE_KEY_DISCRIMINANTS: &[u32] = &[
@@ -676,6 +702,8 @@ pub enum SubscriptionStatus {
 #[contracttype]
 #[derive(Clone, Debug)]
 pub struct Subscription {
+    /// Version of this subscription's persisted field layout.
+    pub schema_version: u8,
     pub subscriber: Address,
     pub merchant: Address,
     /// Settlement token address used for all transfers on this subscription.

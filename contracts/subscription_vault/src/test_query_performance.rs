@@ -116,6 +116,7 @@ fn setup() -> (Env, SubscriptionVaultClient<'static>, Address, Address) {
 
 fn create_mock_sub(env: &Env, subscriber: &Address, token: &Address) -> Subscription {
     Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: subscriber.clone(),
         merchant: Address::generate(env),
         token: token.clone(),

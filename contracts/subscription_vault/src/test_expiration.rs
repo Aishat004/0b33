@@ -1317,6 +1317,7 @@ fn test_is_expired_dual_bound_invariant() {
         expires_at_ledger: Option<u32>,
     ) -> Subscription {
         Subscription {
+            schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
             subscriber: placeholder.clone(),
             merchant: placeholder.clone(),
             token: placeholder.clone(),
@@ -1435,6 +1436,7 @@ fn test_is_expired_dual_bound_invariant_randomized() {
         expires_at_ledger: Option<u32>,
     ) -> Subscription {
         Subscription {
+            schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
             subscriber: placeholder.clone(),
             merchant: placeholder.clone(),
             token: placeholder.clone(),
@@ -1558,6 +1560,7 @@ fn test_is_expired_wall_clock_boundary_inclusive() {
     const EXP: u64 = 10_000;
 
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: placeholder.clone(),
         merchant: placeholder.clone(),
         token: token.clone(),
@@ -1622,6 +1625,7 @@ fn test_is_expired_ledger_sequence_boundary_inclusive() {
     const EXP_SEQ: u32 = 500;
 
     let sub = Subscription {
+        schema_version: crate::types::SUBSCRIPTION_SCHEMA_VERSION,
         subscriber: placeholder.clone(),
         merchant: placeholder.clone(),
         token: token.clone(),
