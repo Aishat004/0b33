@@ -65,6 +65,13 @@ The enum is defined in `contracts/subscription_vault/src/types.rs`. Transition r
 - **How exited:** None. Terminal state; no transitions out (any attempt returns `Error::InvalidStatusTransition`).
 - **Charges:** Not allowed. Charge returns `Error::NotActive` (1002).
 
+### Expired
+
+- **Meaning:** The subscription's expiration bound has elapsed. Expiration is terminal.
+- **How entered:** Automatically when an operation detects an elapsed wall-clock or ledger-sequence expiration bound.
+- **How exited:** `cleanup_subscription` → Archived only. The legacy admin reactivation entrypoint is retained for ABI compatibility but rejects expired subscriptions.
+- **Deposits and charges:** Not allowed. Direct, delegated, and bulk deposits return an expiration failure; charges return `Error::SubscriptionExpired` (4003).
+
 ### InsufficientBalance
 
 - **Meaning:** A stored non-active state representing a subscription that requires topping up and explicit resume before future charges can proceed.
@@ -76,7 +83,8 @@ The enum is defined in `contracts/subscription_vault/src/types.rs`. Transition r
 
 - **Meaning:** Recoverable underfunded state used before final insufficient-balance escalation.
 - **How entered:** Failed charge while `now < last_payment_timestamp + interval_seconds + grace_period`.
-- **How exited:** Successful charge or `resume_subscription` (with sufficient prepaid balance) → Active; later failed attempt after grace expiry → InsufficientBalance; `cancel_subscription` → Cancelled.
+- **How exited:** Successful charge or `resume_subscription` (with sufficient prepaid balance) → Active; later failed attempt after grace expiry → InsufficientBalance; `cancel_subscription` → Cancelled. `pause_subscription` is rejected with `Error::InvalidStatusTransition`.
+- **Pause behavior:** A subscription remains in GracePeriod if a pause is attempted; only Active subscriptions can be paused.
 - **Charges:** Allowed to re-attempt charging while grace is active.
 
 #### Exact `GracePeriod` → `InsufficientBalance` predicate
@@ -109,14 +117,18 @@ subscription goes directly to `InsufficientBalance`.
 | Active | Cancelled | `cancel_subscription(subscription_id, authorizer)` |
 | Active | GracePeriod | Charge attempted, insufficient funds, and grace still active |
 | Active | InsufficientBalance | Charge attempted, insufficient funds, and grace elapsed |
+| Active | Expired | An operation detects an elapsed expiration bound |
 | GracePeriod | GracePeriod | Repeated failed charge while still in grace |
 | GracePeriod | InsufficientBalance | Failed charge after grace expiry |
 | GracePeriod | Active | Successful charge or `resume_subscription` with sufficient prepaid balance |
 | GracePeriod | Cancelled | `cancel_subscription(subscription_id, authorizer)` |
+| GracePeriod | Expired | An operation detects an elapsed expiration bound |
 | Paused | Active | `resume_subscription(subscription_id, authorizer)` |
 | Paused | Cancelled | `cancel_subscription(subscription_id, authorizer)` |
 | InsufficientBalance | Active | `resume_subscription(subscription_id, authorizer)` |
 | InsufficientBalance | Cancelled | `cancel_subscription(subscription_id, authorizer)` |
+| InsufficientBalance | Expired | An operation detects an elapsed expiration bound |
+| Expired | Archived | `cleanup_subscription(subscription_id, authorizer)` |
 | *any* | Same | Idempotent: transition to same status is always allowed (e.g. cancel when already Cancelled) |
 
 Implementation: `validate_status_transition` in `contracts/subscription_vault/src/state_machine.rs` is used before every status update; `get_allowed_transitions(status)` returns the list of valid target statuses for a given state.
@@ -130,6 +142,8 @@ Implementation: `validate_status_transition` in `contracts/subscription_vault/sr
 | Cancelled | InsufficientBalance | `Error::InvalidStatusTransition` (400) |
 | Paused | InsufficientBalance | Not reachable (charges not run when Paused) |
 | InsufficientBalance | Paused | `Error::InvalidStatusTransition` (400) — must resume or cancel |
+| Expired | Active | `Error::InvalidStatusTransition` (400) — terminal state; cannot resume or recharge |
+| GracePeriod | Paused | `Error::InvalidStatusTransition` (400) — pause is only supported from Active |
 
 ### State diagram
 

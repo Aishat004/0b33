@@ -2645,12 +2645,8 @@ impl SubscriptionVault {
         Ok(())
     }
 
-    /// Reactivate an `Expired` subscription back to `Active` (admin only).
-    ///
-    /// On the `Expired -> Active` transition the expiration timestamp is
-    /// extended to at least one billing interval in the future and the
-    /// ledger-sequence bound is cleared, so the reactivation grants a full
-    /// service period instead of re-expiring on the next charge cycle.
+    /// Legacy admin entrypoint retained for ABI compatibility. Expired
+    /// subscriptions are terminal and cannot be reactivated.
     ///
     /// # Arguments
     ///
@@ -2660,12 +2656,12 @@ impl SubscriptionVault {
     /// # Errors
     ///
     /// * [`Error::Forbidden`] — `admin` is not the stored admin.
-    /// * [`Error::InvalidStatusTransition`] — subscription is not `Expired`
-    ///   (an already-`Active` subscription is an idempotent no-op).
+    /// * [`Error::InvalidStatusTransition`] — subscription is `Expired` or is
+    ///   not `Active` (an already-`Active` subscription is an idempotent no-op).
     ///
     /// # Events
     ///
-    /// Emits [`SubscriptionResumedEvent`] with `previous_status = Expired`.
+    /// No event is emitted for rejected expired subscriptions.
     pub fn reactivate_subscription(
         env: Env,
         admin: Address,
