@@ -870,6 +870,9 @@ pub fn do_deposit_funds(
     if sub.status == SubscriptionStatus::Cancelled {
         return Err(Error::InvalidStatusTransition);
     }
+    if sub.status == SubscriptionStatus::Expired {
+        return Err(Error::SubscriptionExpired);
+    }
 
     let min_topup: i128 = crate::admin::get_min_topup(env)?;
     if amount < 0 {
@@ -1826,26 +1829,10 @@ pub fn do_resume_subscription(
     Ok(())
 }
 
-/// Reactivate an `Expired` subscription back to `Active` (admin only).
+/// Legacy admin entrypoint retained for ABI compatibility.
 ///
-/// Expiration is otherwise a near-terminal state — only withdraw, cleanup,
-/// and read-only queries are permitted on an `Expired` subscription. This
-/// entrypoint lets the contract admin revive a subscription that has lapsed
-/// (for example, one that expired via a stale `expires_at` /
-/// `expires_at_ledger` bound rather than an intentional end of service).
-///
-/// On the `Expired -> Active` transition the wall-clock expiration is
-/// extended to at least one billing interval in the future and the
-/// ledger-sequence bound is cleared, so the reactivation grants a full
-/// service period instead of re-expiring on the next charge cycle.
-///
-/// # Authorization
-/// Only the contract admin may reactivate; the subscriber and merchant cannot.
-///
-/// # Errors
-/// * [`Error::Forbidden`] — `admin` is not the stored contract admin.
-/// * [`Error::InvalidStatusTransition`] — subscription is not `Expired`. An
-///   already-`Active` subscription is an idempotent no-op (returns `Ok`).
+/// Expired subscriptions are terminal and cannot be reactivated. An already
+/// active subscription remains an idempotent no-op.
 pub fn do_reactivate_subscription(
     env: &Env,
     admin: Address,
@@ -1859,34 +1846,7 @@ pub fn do_reactivate_subscription(
     if sub.status == SubscriptionStatus::Active {
         return Ok(());
     }
-    // Only an Expired subscription can be reactivated to Active.
-    if sub.status != SubscriptionStatus::Expired {
-        return Err(Error::InvalidStatusTransition);
-    }
-
-    let now = env.ledger().timestamp();
-
-    // Acceptance criterion: on Expired -> Active, clear or extend the
-    // expiration timestamp to at least the billing interval in the future so
-    // the reactivation grants a full service period instead of re-expiring
-    // immediately on the next charge cycle.
-    let min_expires_at = now.saturating_add(sub.interval_seconds);
-    let needs_extend = match sub.expires_at {
-        None => true,
-        Some(exp) => exp < min_expires_at,
-    };
-    if needs_extend {
-        sub.expires_at = Some(min_expires_at);
-    }
-    // Clear the stale ledger-sequence bound: a reactivation must not be
-    // constrained by a block-height bound that already fired.
-    sub.expires_at_ledger = None;
-    sub.grace_start_timestamp = None;
-
-    transition_to(&mut sub.status, SubscriptionStatus::Active)?;
-    write_subscription(env, subscription_id, &sub);
-
-    Ok(())
+    Err(Error::InvalidStatusTransition)
 }
 
 /// Resume a subscription paused while its subscriber was blocklisted.
@@ -2279,7 +2239,9 @@ fn bulk_deposit_one(
 
     let now = env.ledger().timestamp();
     // Expiration guard
-    if sub.is_expired(now, env.ledger().sequence()) {
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(now, env.ledger().sequence())
+    {
         return crate::types::BulkDepositResult {
             subscription_id,
             success: false,
@@ -2478,7 +2440,9 @@ pub fn do_charge_one_off(
 
     let now = env.ledger().timestamp();
     // Expiration guard
-    if sub.is_expired(now, env.ledger().sequence()) {
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(now, env.ledger().sequence())
+    {
         if sub.status != SubscriptionStatus::Expired {
             transition_to(&mut sub.status, SubscriptionStatus::Expired)?;
             write_subscription(env, subscription_id, &sub);
@@ -3129,7 +3093,9 @@ pub fn do_deposit_funds_on_behalf(
     }
 
     // Expiration guard
-    if sub.is_expired(now, env.ledger().sequence()) {
+    if sub.status == SubscriptionStatus::Expired
+        || sub.is_expired(now, env.ledger().sequence())
+    {
         if sub.status != SubscriptionStatus::Expired {
             transition_to(&mut sub.status, SubscriptionStatus::Expired)?;
             write_subscription(env, subscription_id, &sub);

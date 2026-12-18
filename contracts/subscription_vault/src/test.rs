@@ -400,7 +400,6 @@ fn manual_can_transition(from: &SubscriptionStatus, to: &SubscriptionStatus) -> 
             | (GracePeriod, InsufficientBalance)
             | (GracePeriod, Expired)
             | (Cancelled, Archived)
-            | (Expired, Active)
             | (Expired, Archived)
     )
 }
@@ -585,6 +584,10 @@ fn test_get_allowed_transitions() {
 
     let ib_targets = get_allowed_transitions(&SubscriptionStatus::InsufficientBalance);
     assert_eq!(ib_targets.len(), 3);
+
+    let expired_targets = get_allowed_transitions(&SubscriptionStatus::Expired);
+    assert_eq!(expired_targets.len(), 1);
+    assert!(expired_targets.contains(&SubscriptionStatus::Archived));
 }
 
 #[test]
@@ -866,12 +869,7 @@ fn test_resume_subscription_from_cancelled_should_fail() {
     test_env.client.resume_subscription(&id, &subscriber);
 }
 
-// ── Admin reactivation of an Expired subscription (Expired -> Active) ──────────
-//
-// `reactivate_subscription` is the only path that performs an Expired -> Active
-// transition. On that transition the expiration bounds are reset so the
-// reactivation grants a full service period instead of re-expiring on the
-// next charge cycle (see acceptance criteria).
+// ── Expired subscriptions are terminal ────────────────────────────────────────
 
 /// Force a subscription into the Expired state with the given expiration
 /// bounds, bypassing the state machine for test setup.
@@ -893,81 +891,40 @@ fn force_expired(
 }
 
 #[test]
-fn test_reactivate_expired_extends_expiration_to_one_interval() {
+fn test_expired_subscription_cannot_be_reactivated_or_deposited() {
     let test_env = TestEnv::default();
     test_env.env.ledger().with_mut(|l| l.timestamp = 1_000_000);
-    let (id, _, _) = fixtures::create_subscription_detailed(
+    let (id, subscriber, _) = fixtures::create_subscription_detailed(
         &test_env.env,
         &test_env.client,
         SubscriptionStatus::Active,
         AMOUNT,
         INTERVAL,
     );
-    // Expired via a wall-clock bound already reached.
-    force_expired(&test_env.env, &test_env.client, id, Some(1_000_000), None);
+    force_expired(&test_env.env, &test_env.client, id, None, None);
     assert_eq!(
         test_env.client.get_subscription(&id).status,
         SubscriptionStatus::Expired
     );
 
-    let now = test_env.env.ledger().timestamp();
-    test_env.client.reactivate_subscription(&test_env.admin, &id);
-
-    let sub = test_env.client.get_subscription(&id);
-    assert_eq!(sub.status, SubscriptionStatus::Active);
-    assert_eq!(sub.expires_at, Some(now.saturating_add(INTERVAL)));
-    assert_eq!(sub.expires_at_ledger, None);
-}
-
-#[test]
-fn test_reactivate_expired_preserves_far_future_expiration() {
-    let test_env = TestEnv::default();
-    test_env.env.ledger().with_mut(|l| l.timestamp = 1_000_000);
-    let (id, _, _) = fixtures::create_subscription_detailed(
-        &test_env.env,
-        &test_env.client,
-        SubscriptionStatus::Active,
-        AMOUNT,
-        INTERVAL,
-    );
-    let far = 1_000_000u64.saturating_add(INTERVAL.saturating_mul(10));
-    force_expired(&test_env.env, &test_env.client, id, Some(far), None);
-
-    test_env.client.reactivate_subscription(&test_env.admin, &id);
-
-    let sub = test_env.client.get_subscription(&id);
-    assert_eq!(sub.status, SubscriptionStatus::Active);
-    // Already >= one interval out, so it must be left unchanged.
-    assert_eq!(sub.expires_at, Some(far));
-    assert_eq!(sub.expires_at_ledger, None);
-}
-
-#[test]
-fn test_reactivate_expired_clears_stale_ledger_bound() {
-    let test_env = TestEnv::default();
-    test_env.env.ledger().with_mut(|l| l.timestamp = 1_000_000);
-    let (id, _, _) = fixtures::create_subscription_detailed(
-        &test_env.env,
-        &test_env.client,
-        SubscriptionStatus::Active,
-        AMOUNT,
-        INTERVAL,
-    );
-    // Expired via a ledger-sequence bound (no wall-clock bound set).
-    force_expired(&test_env.env, &test_env.client, id, None, Some(1));
+    let before = test_env.client.get_subscription(&id);
     assert_eq!(
-        test_env.client.get_subscription(&id).status,
-        SubscriptionStatus::Expired
+        test_env.client.try_reactivate_subscription(&test_env.admin, &id),
+        Err(Ok(Error::InvalidStatusTransition))
     );
-
-    let now = test_env.env.ledger().timestamp();
-    test_env.client.reactivate_subscription(&test_env.admin, &id);
-
-    let sub = test_env.client.get_subscription(&id);
-    assert_eq!(sub.status, SubscriptionStatus::Active);
-    assert_eq!(sub.expires_at, Some(now.saturating_add(INTERVAL)));
-    // Stale ledger bound is cleared so it cannot re-expire the reactivation.
-    assert_eq!(sub.expires_at_ledger, None);
+    assert_eq!(
+        test_env.client.try_resume_subscription(&id, &subscriber),
+        Err(Ok(Error::InvalidStatusTransition))
+    );
+    assert_eq!(
+        test_env.client.try_deposit_funds(&id, &AMOUNT, &None),
+        Err(Ok(Error::SubscriptionExpired))
+    );
+    let after = test_env.client.get_subscription(&id);
+    assert_eq!(after.status, SubscriptionStatus::Expired);
+    assert_eq!(after.prepaid_balance, before.prepaid_balance);
+    assert_eq!(after.expires_at, before.expires_at);
+    assert_eq!(after.expires_at_ledger, before.expires_at_ledger);
 }
 
 #[test]
@@ -10922,6 +10879,12 @@ fn test_transition_to_invalid_transitions_no_mutation() {
     assert!(transition_to(&mut status, SubscriptionStatus::Paused).is_err());
     assert_eq!(status, original);
 
+    // GracePeriod -> Paused is not defined and must remain rejected.
+    let mut status = SubscriptionStatus::GracePeriod;
+    let original = status;
+    assert!(transition_to(&mut status, SubscriptionStatus::Paused).is_err());
+    assert_eq!(status, original);
+
     // Archived -> Active (terminal state)
     let mut status = SubscriptionStatus::Archived;
     let original = status;
@@ -10992,7 +10955,6 @@ fn test_exhaustive_valid_transitions_matrix() {
         (SubscriptionStatus::GracePeriod, SubscriptionStatus::InsufficientBalance),
         (SubscriptionStatus::GracePeriod, SubscriptionStatus::Expired),
         // From Expired
-        (SubscriptionStatus::Expired, SubscriptionStatus::Active),
         (SubscriptionStatus::Expired, SubscriptionStatus::Archived),
         // From Archived - no outgoing transitions (terminal)
     ];
@@ -11024,6 +10986,7 @@ fn test_critical_security_transitions_blocked() {
         (SubscriptionStatus::Archived, SubscriptionStatus::InsufficientBalance),
         (SubscriptionStatus::Archived, SubscriptionStatus::GracePeriod),
         (SubscriptionStatus::Archived, SubscriptionStatus::Expired),
+        (SubscriptionStatus::Expired, SubscriptionStatus::Active),
     ];
 
     for (from, to) in terminal_violations {

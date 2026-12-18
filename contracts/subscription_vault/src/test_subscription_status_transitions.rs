@@ -429,6 +429,30 @@ fn test_resume_grace_period_with_insufficient_balance_rejected() {
     assert_eq!(sub_after_failed_resume.prepaid_balance, 0);
 }
 
+/// Pausing from GracePeriod is not a supported lifecycle transition. A rejected
+/// pause must leave the GracePeriod status and subscription balance unchanged.
+#[test]
+fn test_pause_from_grace_period_rejected() {
+    let (env, client, _, _) = setup();
+    let (id, subscriber, _) = create_sub(&env, &client);
+
+    env.ledger()
+        .with_mut(|l| l.timestamp = T0 + INTERVAL + 1);
+    let charge_result = client.try_charge_subscription(&id, &None::<soroban_sdk::BytesN<32>>);
+    assert_eq!(charge_result, Ok(Ok(())));
+
+    let before = client.get_subscription(&id);
+    assert_eq!(before.status, SubscriptionStatus::GracePeriod);
+
+    let result = client.try_pause_subscription(&id, &subscriber);
+    assert_eq!(result, Err(Ok(Error::InvalidStatusTransition)));
+
+    let after = client.get_subscription(&id);
+    assert_eq!(after.status, SubscriptionStatus::GracePeriod);
+    assert_eq!(after.prepaid_balance, before.prepaid_balance);
+    assert_eq!(after.last_payment_timestamp, before.last_payment_timestamp);
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Issue #346 — SubscriptionPausedEvent carries initiator_role
 // ─────────────────────────────────────────────────────────────────────────────

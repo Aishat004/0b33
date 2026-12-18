@@ -666,7 +666,7 @@ pub enum SubscriptionStatus {
     InsufficientBalance = 3,
     /// Subscription is in grace period after a missed charge.
     GracePeriod = 4,
-    /// Subscription has automatically expired based on its expiration timestamp.
+    /// Subscription has expired and is terminal except for archival.
     Expired = 5,
     /// Subscription is archived (reduced storage, read-only).
     Archived = 6,

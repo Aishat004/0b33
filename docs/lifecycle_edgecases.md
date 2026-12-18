@@ -4,7 +4,8 @@ This document describes the edge cases and complex scenarios tested in the subsc
 
 ## State Machine Overview
 
-The subscription vault implements a strict state machine with four states:
+The diagram below focuses on the four pause/resume/cancel states. `Expired` is
+terminal except for archival, and `Archived` is read-only.
 
 ```
 ┌─────────────────────────────────────────────────────────────┐
